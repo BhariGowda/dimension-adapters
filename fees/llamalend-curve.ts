@@ -32,6 +32,8 @@ interface OneWayLendingFactory {
   start: string;
   fromBlock: number;
   blacklists?: Array<string>;
+  // flash-loan funded exploit transactions, their LLAMMA swaps are not counted as volume or fees
+  exploitTxs?: Array<string>;
 }
 
 export const OneWayLendingFactories: {[key: string]: OneWayLendingFactory} = {
@@ -41,6 +43,13 @@ export const OneWayLendingFactories: {[key: string]: OneWayLendingFactory} = {
     fromBlock: 19422660,
     blacklists: [
       '0x01144442fba7adccb5c9dc9cf33dd009d50a9e1d',
+    ],
+    exploitTxs: [
+      // 2026-03-02 sDOLA/crvUSD exploit: sDOLA exchange rate pushed up with Morpho flash loans, 27 borrowers liquidated,
+      // 13.25M crvUSD swapped through the market's LLAMMA inside the same tx
+      '0xb93506af8f1a39f6a31e2d34f5f6a262c2799fef6e338640f42ab8737ed3d8a4',
+      // same attack shape about 3.4 hours later from a fresh contract: Morpho flash loan, 11.43M crvUSD through the same LLAMMA
+      '0xb484224883464bdb1a998508009b95059ca22608962755bd9ebaf3f70286c7a9',
     ],
   },
   [CHAIN.ARBITRUM]: {
@@ -120,11 +129,13 @@ const fetch: FetchV2 = async (options: FetchOptions) => {
     }
   })
 
-  const swapEvents = await options.getLogs({
+  const exploitTxs = new Set(OneWayLendingFactories[options.chain].exploitTxs ?? [])
+  const swapEvents = (await options.getLogs({
     targets: llamaVaults.map(vault => vault.amm),
     eventAbi: EventTokenExchange,
     flatten: false,
-  })
+    entireLog: true,
+  })).map((logs: any[]) => logs.filter((log: any) => !exploitTxs.has(log.transactionHash.toLowerCase())).map((log: any) => log.args))
 
   const vaultPricePerShareBefore = await options.fromApi.multiCall({
     abi: 'uint256:pricePerShare',
